@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>障害物よけゲーム（爆発＋シェイク）</title>
+<style>
+  body {
+    margin: 0;
+    overflow: hidden;
+    background-color: #111;
+    font-family: "Arial", sans-serif;
+  }
+  canvas {
+    display: block;
+    margin: 0 auto;
+    background-color: #222;
+    border: 2px solid #fff;
+  }
+  #score {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #fff;
+    font-size: 24px;
+  }
+  #gameOver {
+    position: absolute;
+    top: 35%;
+    width: 100%;
+    text-align: center;
+    font-size: 42px;
+    color: red;
+    display: none;
+  }
+  #ranking {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: gold;
+    text-align: center;
+    font-size: 20px;
+    line-height: 1.5em;
+  }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="400" height="600"></canvas>
+<div id="score">スコア: 0</div>
+<div id="gameOver">GAME OVER<br>Rキーでリスタート</div>
+<div id="ranking"></div>
+
+<!-- 効果音 -->
+<audio id="hitSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const hitSound = document.getElementById("hitSound");
+
+const player = {
+  size: 30,
+  x: canvas.width / 2 - 15,
+  y: canvas.height / 2 - 15,
+  baseColor: "deepskyblue",
+  glowColor: "white",
+  color: "deepskyblue",
+  speed: 5,
+  glow: 0
+};
+
+let obstacles = [];
+let particles = [];
+let gameOver = false;
+let keys = {};
+let score = 0;
+let frame = 0;
+let difficulty = 1;
+
+// 🌀 シェイク変数
+let shakeTime = 0;
+let shakeIntensity = 0;
+
+// 🏆 ランキング管理
+let highScores = JSON.parse(localStorage.getItem("highScores")) || [];
+
+function saveHighScore(newScore) {
+  highScores.push(newScore);
+  highScores.sort((a, b) => b - a);
+  highScores = highScores.slice(0, 3);
+  localStorage.setItem("highScores", JSON.stringify(highScores));
+}
+
+function showRanking() {
+  const rankingDiv = document.getElementById("ranking");
+  let html = "<b>🏆ランキング</b><br>";
+  if (highScores.length === 0) {
+    html += "記録なし";
+  } else {
+    highScores.forEach((s, i) => {
+      html += `${i + 1}位：${s}<br>`;
+    });
+  }
+  rankingDiv.innerHTML = html;
+}
+
+// 🔹 障害物生成
+function createObstacle(direction = "top") {
+  const size = Math.random() * 30 + 20;
+  let x, y, vx = 0, vy = 0;
+  switch (direction) {
+    case "top":
+      x = Math.random() * (canvas.width - size);
+      y = -size;
+      vy = 2 + Math.random() * 2 * difficulty;
+      break;
+    case "bottom":
+      x = Math.random() * (canvas.width - size);
+      y = canvas.height + size;
+      vy = -(2 + Math.random() * 2 * difficulty);
+      break;
+    case "left":
+      x = -size;
+      y = Math.random() * (canvas.height - size);
+      vx = 2 + Math.random() * 2 * difficulty;
+      break;
+    case "right":
+      x = canvas.width + size;
+      y = Math.random() * (canvas.height - size);
+      vx = -(2 + Math.random() * 2 * difficulty);
+      break;
+    case "diagonal":
+      const sides = ["top", "bottom", "left", "right"];
+      const side = sides[Math.floor(Math.random() * sides.length)];
+      ({ x, y, vx, vy } = diagonalVector(side, size));
+      break;
+  }
+  obstacles.push({ x, y, size, color: "red", vx, vy });
+}
+
+function diagonalVector(side, size) {
+  let x, y, vx, vy;
+  const speed = 2 + Math.random() * 2 * difficulty;
+  switch (side) {
+    case "top":
+      x = Math.random() * canvas.width;
+      y = -size;
+      vx = (Math.random() - 0.5) * speed;
+      vy = speed;
+      break;
+    case "bottom":
+      x = Math.random() * canvas.width;
+      y = canvas.height + size;
+      vx = (Math.random() - 0.5) * speed;
+      vy = -speed;
+      break;
+    case "left":
+      x = -size;
+      y = Math.random() * canvas.height;
+      vx = speed;
+      vy = (Math.random() - 0.5) * speed;
+      break;
+    case "right":
+      x = canvas.width + size;
+      y = Math.random() * canvas.height;
+      vx = -speed;
+      vy = (Math.random() - 0.5) * speed;
+      break;
+  }
+  return { x, y, vx, vy };
+}
+
+// 🔥 爆発パーティクル
+function createExplosion(x, y) {
+  for (let i = 0; i < 50; i++) {
+    particles.push({
+      x,
+      y,
+      vx: (Math.random() - 0.5) * 8,
+      vy: (Math.random() - 0.5) * 8,
+      size: Math.random() * 4 + 2,
+      color: ["orange", "yellow", "red"][Math.floor(Math.random() * 3)],
+      life: 60
+    });
+  }
+  startShake(20, 0.4); // 💥 爆発と同時に画面揺れ
+}
+
+// パーティクル描画
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = p.life / 60;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function updateParticles() {
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+  }
+  particles = particles.filter(p => p.life > 0);
+}
+
+// 🌈 光るプレイヤー
+function drawPlayer() {
+  ctx.shadowBlur = player.glow;
+  ctx.shadowColor = player.glowColor;
+  ctx.fillStyle = player.color;
+  ctx.fillRect(player.x, player.y, player.size, player.size);
+  ctx.shadowBlur = 0;
+}
+
+function drawObstacles() {
+  for (const o of obstacles) {
+    ctx.fillStyle = o.color;
+    ctx.fillRect(o.x, o.y, o.size, o.size);
+  }
+}
+
+function updateObstacles() {
+  for (const o of obstacles) {
+    o.x += o.vx;
+    o.y += o.vy;
+  }
+  const before = obstacles.length;
+  obstacles = obstacles.filter(o =>
+    o.x + o.size > 0 &&
+    o.x < canvas.width &&
+    o.y + o.size > 0 &&
+    o.y < canvas.height
+  );
+  const removed = before - obstacles.length;
+  if (removed > 0) {
+    score += removed;
+    document.getElementById("score").innerText = `スコア: ${score}`;
+    updatePlayerGlow();
+  }
+}
+
+function movePlayer() {
+  if (keys["a"] && player.x > 0) player.x -= player.speed;
+  if (keys["d"] && player.x < canvas.width - player.size) player.x += player.speed;
+  if (keys["w"] && player.y > 0) player.y -= player.speed;
+  if (keys["s"] && player.y < canvas.height - player.size) player.y += player.speed;
+}
+
+// 💥 衝突検知（爆発＋揺れ）
+function checkCollision() {
+  for (const o of obstacles) {
+    if (
+      player.x < o.x + o.size &&
+      player.x + player.size > o.x &&
+      player.y < o.y + o.size &&
+      player.y + player.size > o.y
+    ) {
+      if (!gameOver) {
+        hitSound.currentTime = 0;
+        hitSound.play();
+        createExplosion(player.x + player.size / 2, player.y + player.size / 2);
+      }
+      gameOver = true;
+      saveHighScore(score);
+      showRanking();
+      setTimeout(() => {
+        document.getElementById("gameOver").style.display = "block";
+      }, 800);
+    }
+  }
+}
+
+// 🌈 光る変化
+function updatePlayerGlow() {
+  if (score % 50 === 0 && score !== 0) {
+    const colors = ["deepskyblue", "lime", "yellow", "magenta", "cyan", "white"];
+    const index = Math.floor(score / 50) % colors.length;
+    player.color = colors[index];
+    player.glowColor = colors[index];
+    player.glow = 20 + index * 5;
+  }
+}
+
+// 🌀 シェイク制御
+function startShake(intensity, durationSec) {
+  shakeIntensity = intensity;
+  shakeTime = durationSec * 60; // 秒→フレーム
+}
+
+function applyShake() {
+  if (shakeTime > 0) {
+    const dx = (Math.random() - 0.5) * shakeIntensity;
+    const dy = (Math.random() - 0.5) * shakeIntensity;
+    ctx.translate(dx, dy);
+    shakeTime--;
+    shakeIntensity *= 0.9; // 徐々に減衰
+  }
+}
+
+function resetGame() {
+  obstacles = [];
+  particles = [];
+  player.x = canvas.width / 2 - player.size / 2;
+  player.y = canvas.height / 2 - player.size / 2;
+  player.color = player.baseColor;
+  player.glow = 0;
+  gameOver = false;
+  score = 0;
+  frame = 0;
+  difficulty = 1;
+  document.getElementById("gameOver").style.display = "none";
+  document.getElementById("score").innerText = `スコア: ${score}`;
+}
+
+// 難易度
+function increaseDifficulty() {
+  if (frame % 600 === 0 && difficulty < 5) difficulty += 0.3;
+}
+function spawnExtraObstacles() {
+  const seconds = Math.floor(frame / 60);
+  const extraCount = Math.floor(seconds / 10);
+  if (extraCount > 0 && frame % 600 === 0) {
+    const directions = ["bottom", "left", "right", "diagonal"];
+    for (let i = 0; i < Math.min(extraCount, directions.length); i++) {
+      createObstacle(directions[i]);
+    }
+  }
+}
+
+function gameLoop() {
+  ctx.save();
+  applyShake();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (!gameOver) {
+    movePlayer();
+    drawPlayer();
+
+    if (frame % 50 === 0) createObstacle("top");
+    spawnExtraObstacles();
+    updateObstacles();
+    drawObstacles();
+
+    checkCollision();
+    increaseDifficulty();
+    frame++;
+  }
+
+  updateParticles();
+  drawParticles();
+
+  ctx.restore();
+  requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key.toLowerCase() === "r" && gameOver) resetGame();
+});
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+showRanking();
+gameLoop();
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
